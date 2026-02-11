@@ -120,8 +120,9 @@ impl App {
 
         match key.code {
             KeyCode::Char('q') => Action::Quit,
-            KeyCode::Char('j') | KeyCode::Down => Action::NextItem,
-            KeyCode::Char('k') | KeyCode::Up => Action::PrevItem,
+            // Navigation: j/k (QWERTY) + s/f (Colemak) + arrows
+            KeyCode::Char('j') | KeyCode::Char('s') | KeyCode::Down => Action::NextItem,
+            KeyCode::Char('k') | KeyCode::Char('f') | KeyCode::Up => Action::PrevItem,
             KeyCode::Enter => {
                 if self.view == View::Stories {
                     Action::OpenComments
@@ -130,14 +131,15 @@ impl App {
                 }
             }
             KeyCode::Char('o') => Action::OpenLink,
-            KeyCode::Left | KeyCode::Char('h') => {
+            // Collapse/expand: h/l (QWERTY) + r/t (Colemak) + arrows
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('r') => {
                 if self.view == View::Comments {
                     Action::CollapseComment
                 } else {
                     Action::None
                 }
             }
-            KeyCode::Right | KeyCode::Char('l') => {
+            KeyCode::Right | KeyCode::Char('l') | KeyCode::Char('t') => {
                 if self.view == View::Comments {
                     Action::ExpandComment
                 } else {

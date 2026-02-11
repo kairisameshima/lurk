@@ -25,12 +25,12 @@ impl HelpOverlay {
 }
 
 const BINDINGS: &[(&str, &str)] = &[
-    ("j / ↓", "Next item"),
-    ("k / ↑", "Previous item"),
+    ("j/s / ↓", "Next item"),
+    ("k/f / ↑", "Previous item"),
     ("Enter", "Open comments"),
     ("o", "Open link in browser"),
-    ("h / ←", "Collapse comment tree"),
-    ("l / →", "Expand comment tree"),
+    ("h/r / ←", "Collapse comment tree"),
+    ("l/t / →", "Expand comment tree"),
     ("Esc", "Go back"),
     ("Tab", "Next source"),
     ("Shift+Tab", "Previous source"),
