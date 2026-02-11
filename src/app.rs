@@ -191,9 +191,15 @@ impl App {
                     match mode {
                         InputMode::Search => Action::SubmitInput(input),
                         InputMode::Command => {
-                            // Parse command
-                            if let Some(sub) = input.strip_prefix("sub ") {
+                            // Parse command: ":sub name", ":r/name", or just ":name"
+                            let trimmed = input.trim();
+                            if let Some(sub) = trimmed.strip_prefix("sub ") {
                                 Action::SwitchSubreddit(sub.trim().to_string())
+                            } else if let Some(sub) = trimmed.strip_prefix("r/") {
+                                Action::SwitchSubreddit(sub.trim().to_string())
+                            } else if !trimmed.is_empty() {
+                                // Bare name — treat as subreddit
+                                Action::SwitchSubreddit(trimmed.to_string())
                             } else {
                                 Action::None
                             }

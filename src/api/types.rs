@@ -60,6 +60,7 @@ pub struct Story {
     pub permalink: String,
     pub source: Source,
     pub source_id: String,
+    pub body_text: Option<String>,
 }
 
 impl Story {
@@ -194,6 +195,12 @@ pub struct HnItem {
 impl HnItem {
     pub fn to_story(self, section: HnSection) -> Story {
         let id = self.id.unwrap_or(0);
+        let body_text = if self.text.is_empty() {
+            None
+        } else {
+            let decoded = html_escape::decode_html_entities(&self.text).to_string();
+            Some(strip_html(&decoded))
+        };
         Story {
             title: self.title,
             url: self.url,
@@ -204,6 +211,7 @@ impl HnItem {
             permalink: format!("https://news.ycombinator.com/item?id={id}"),
             source: Source::HackerNews(section),
             source_id: id.to_string(),
+            body_text,
         }
     }
 
@@ -282,6 +290,11 @@ pub struct RedditPost {
 impl RedditPost {
     pub fn to_story(self) -> Story {
         let sub = self.subreddit.clone();
+        let body_text = self
+            .selftext
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| html_escape::decode_html_entities(s).to_string());
         Story {
             title: html_escape::decode_html_entities(&self.title).to_string(),
             url: if self.is_self {
@@ -296,6 +309,7 @@ impl RedditPost {
             permalink: format!("https://www.reddit.com{}", self.permalink),
             source: Source::Reddit(sub),
             source_id: self.id,
+            body_text,
         }
     }
 }

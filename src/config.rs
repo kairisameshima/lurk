@@ -1,8 +1,9 @@
 use ratatui::style::Color;
 
 pub const DEFAULT_SUBREDDITS: &[&str] = &[
-    "rust",
-    "programming",
+    "popular",
+    "all",
+    "bestofredditorupdates",
     "technology",
     "worldnews",
     "science",

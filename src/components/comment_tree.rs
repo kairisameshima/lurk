@@ -173,6 +173,18 @@ impl Component for CommentTree {
                     Style::default().fg(COLOR_META),
                 ),
             ]));
+            // Self-text body (Reddit text posts, HN Ask/Show)
+            if let Some(body) = &story.body_text {
+                lines.push(Line::default());
+                let wrapped = textwrap::wrap(body, width.saturating_sub(2).max(20));
+                for wl in &wrapped {
+                    lines.push(Line::from(Span::styled(
+                        format!(" {wl}"),
+                        Style::default().fg(ratatui::style::Color::White),
+                    )));
+                }
+            }
+
             lines.push(Line::from("─".repeat(width.min(80))));
             lines.push(Line::default());
         }
