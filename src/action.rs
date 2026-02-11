@@ -9,6 +9,8 @@ pub enum Action {
     OpenComments,
     OpenLink,
     GoBack,
+    CollapseComment,
+    ExpandComment,
     NextSource,
     PrevSource,
     SelectHnSection(HnSection),

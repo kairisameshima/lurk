@@ -29,6 +29,8 @@ const BINDINGS: &[(&str, &str)] = &[
     ("k / ↑", "Previous item"),
     ("Enter", "Open comments"),
     ("o", "Open link in browser"),
+    ("h / ←", "Collapse comment tree"),
+    ("l / →", "Expand comment tree"),
     ("Esc", "Go back"),
     ("Tab", "Next source"),
     ("Shift+Tab", "Previous source"),

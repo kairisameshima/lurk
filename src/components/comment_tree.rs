@@ -42,16 +42,62 @@ impl CommentTree {
         self.error = None;
     }
 
+    /// Returns indices of comments that are currently visible (not hidden by a collapsed parent).
+    fn visible_indices(&self) -> Vec<usize> {
+        let mut indices = Vec::new();
+        let mut i = 0;
+        while i < self.comments.len() {
+            indices.push(i);
+            if self.comments[i].collapsed {
+                // Skip all descendants
+                i += self.comments[i].descendant_count + 1;
+            } else {
+                i += 1;
+            }
+        }
+        indices
+    }
+
+    fn move_to_next_visible(&mut self) {
+        let visible = self.visible_indices();
+        if let Some(pos) = visible.iter().position(|&idx| idx == self.selected) {
+            if pos + 1 < visible.len() {
+                self.selected = visible[pos + 1];
+            }
+        }
+    }
+
+    fn move_to_prev_visible(&mut self) {
+        let visible = self.visible_indices();
+        if let Some(pos) = visible.iter().position(|&idx| idx == self.selected) {
+            if pos > 0 {
+                self.selected = visible[pos - 1];
+            }
+        }
+    }
+
     fn ensure_visible(&mut self, area_height: usize) {
         if area_height == 0 {
             return;
         }
-        // Approximate: each comment takes ~4 lines, so visible count ≈ height/4
-        let visible = (area_height / 4).max(1);
-        if self.selected < self.scroll_offset {
-            self.scroll_offset = self.selected;
-        } else if self.selected >= self.scroll_offset + visible {
-            self.scroll_offset = self.selected - visible + 1;
+        let visible_idx = self.visible_indices();
+        // Approximate: each comment takes ~4 lines, so viewport fits height/4 comments
+        let viewport_count = (area_height / 4).max(1);
+
+        let sel_pos = visible_idx
+            .iter()
+            .position(|&idx| idx == self.selected)
+            .unwrap_or(0);
+        let scroll_pos = visible_idx
+            .iter()
+            .position(|&idx| idx == self.scroll_offset)
+            .unwrap_or(0);
+
+        if sel_pos < scroll_pos {
+            self.scroll_offset = visible_idx[sel_pos];
+        } else if sel_pos >= scroll_pos + viewport_count {
+            let new_scroll = sel_pos.saturating_sub(viewport_count - 1);
+            self.scroll_offset = visible_idx[new_scroll];
         }
     }
 }
@@ -71,14 +117,24 @@ impl Component for CommentTree {
                 None
             }
             Action::NextItem => {
-                if !self.comments.is_empty() && self.selected < self.comments.len() - 1 {
-                    self.selected += 1;
-                }
+                self.move_to_next_visible();
                 None
             }
             Action::PrevItem => {
-                if self.selected > 0 {
-                    self.selected -= 1;
+                self.move_to_prev_visible();
+                None
+            }
+            Action::CollapseComment => {
+                if let Some(comment) = self.comments.get_mut(self.selected) {
+                    if comment.descendant_count > 0 {
+                        comment.collapsed = true;
+                    }
+                }
+                None
+            }
+            Action::ExpandComment => {
+                if let Some(comment) = self.comments.get_mut(self.selected) {
+                    comment.collapsed = false;
                 }
                 None
             }
@@ -165,12 +221,16 @@ impl Component for CommentTree {
             ratatui::style::Color::Rgb(100, 200, 200),
         ];
 
+        let visible_idx = self.visible_indices();
+
         // Calculate how many raw lines to skip for scroll_offset
+        let scroll_pos = visible_idx
+            .iter()
+            .position(|&idx| idx == scroll)
+            .unwrap_or(0);
         let mut skip_lines = 0;
-        for (i, comment) in self.comments.iter().enumerate() {
-            if i >= scroll {
-                break;
-            }
+        for &idx in &visible_idx[..scroll_pos] {
+            let comment = &self.comments[idx];
             let text_width = width
                 .saturating_sub(comment.depth * 2)
                 .saturating_sub(2)
@@ -179,12 +239,12 @@ impl Component for CommentTree {
             skip_lines += 1 + wrapped.len() + 1; // author + text lines + blank
         }
 
-        // Build visible comment lines
+        // Build visible comment lines (only non-collapsed)
         let mut comment_lines: Vec<Line> = Vec::new();
-        let mut comment_idx = 0;
 
-        for comment in &self.comments {
-            let is_selected = comment_idx == self.selected;
+        for &idx in &visible_idx {
+            let comment = &self.comments[idx];
+            let is_selected = idx == self.selected;
             let indent: String = "│ ".repeat(comment.depth);
             let indent_color = if comment.depth > 0 {
                 indent_colors[(comment.depth - 1) % indent_colors.len()]
@@ -198,12 +258,18 @@ impl Component for CommentTree {
                 Style::default()
             };
 
-            // Author line
-            let score_span = if comment.score != 0 {
+            // Author line with collapse indicator
+            let collapse_indicator = if comment.collapsed {
+                Span::styled(
+                    format!(" [+{}]", comment.descendant_count),
+                    bg.fg(COLOR_ACCENT),
+                )
+            } else if comment.score != 0 {
                 Span::styled(format!(" [{}]", comment.score), bg.fg(COLOR_META))
             } else {
                 Span::default()
             };
+
             comment_lines.push(Line::from(vec![
                 Span::styled(indent.clone(), bg.fg(indent_color)),
                 Span::styled(
@@ -211,25 +277,26 @@ impl Component for CommentTree {
                     bg.fg(COLOR_AUTHOR).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(format!(" {}", comment.time_ago), bg.fg(COLOR_META)),
-                score_span,
+                collapse_indicator,
             ]));
 
-            // Text lines — wrap to available width
-            let text_width = width
-                .saturating_sub(comment.depth * 2)
-                .saturating_sub(2)
-                .max(20);
-            let wrapped = textwrap::wrap(&comment.text, text_width);
-            for wl in &wrapped {
-                comment_lines.push(Line::from(vec![
-                    Span::styled(indent.clone(), bg.fg(indent_color)),
-                    Span::styled(wl.to_string(), bg.fg(ratatui::style::Color::White)),
-                ]));
+            // Text lines — wrap to available width (skip for collapsed)
+            if !comment.collapsed {
+                let text_width = width
+                    .saturating_sub(comment.depth * 2)
+                    .saturating_sub(2)
+                    .max(20);
+                let wrapped = textwrap::wrap(&comment.text, text_width);
+                for wl in &wrapped {
+                    comment_lines.push(Line::from(vec![
+                        Span::styled(indent.clone(), bg.fg(indent_color)),
+                        Span::styled(wl.to_string(), bg.fg(ratatui::style::Color::White)),
+                    ]));
+                }
             }
 
             // Blank line separator
             comment_lines.push(Line::default());
-            comment_idx += 1;
         }
 
         // Scroll and take visible portion

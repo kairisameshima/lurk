@@ -130,6 +130,20 @@ impl App {
                 }
             }
             KeyCode::Char('o') => Action::OpenLink,
+            KeyCode::Left | KeyCode::Char('h') => {
+                if self.view == View::Comments {
+                    Action::CollapseComment
+                } else {
+                    Action::None
+                }
+            }
+            KeyCode::Right | KeyCode::Char('l') => {
+                if self.view == View::Comments {
+                    Action::ExpandComment
+                } else {
+                    Action::None
+                }
+            }
             KeyCode::Esc => {
                 if self.view == View::Comments {
                     Action::GoBack
@@ -225,7 +239,7 @@ impl App {
             Action::Quit => {
                 self.running = false;
             }
-            Action::NextItem | Action::PrevItem => {
+            Action::NextItem | Action::PrevItem | Action::CollapseComment | Action::ExpandComment => {
                 match self.view {
                     View::Stories => {
                         self.story_list.handle_action(&action);

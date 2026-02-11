@@ -38,7 +38,7 @@ impl Component for StatusBar {
         };
 
         let keys = if self.viewing_comments {
-            "j/k:nav  o:open  Esc:back  q:quit"
+            "j/k:nav  h/l:collapse/expand  o:open  Esc:back  q:quit"
         } else {
             "j/k:nav  Enter:comments  o:open  Tab:source  /:search  ?:help  q:quit"
         };

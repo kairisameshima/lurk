@@ -127,6 +127,8 @@ pub struct FlatComment {
     pub score: i64,
     pub time_ago: String,
     pub depth: usize,
+    pub collapsed: bool,
+    pub descendant_count: usize,
 }
 
 pub fn flatten_comments(comments: &[Comment]) -> Vec<FlatComment> {
@@ -137,6 +139,14 @@ pub fn flatten_comments(comments: &[Comment]) -> Vec<FlatComment> {
     flat
 }
 
+fn count_descendants(comment: &Comment) -> usize {
+    let mut count = 0;
+    for child in &comment.children {
+        count += 1 + count_descendants(child);
+    }
+    count
+}
+
 fn flatten_recursive(comment: &Comment, flat: &mut Vec<FlatComment>) {
     flat.push(FlatComment {
         author: comment.author.clone(),
@@ -144,6 +154,8 @@ fn flatten_recursive(comment: &Comment, flat: &mut Vec<FlatComment>) {
         score: comment.score,
         time_ago: comment.time_ago(),
         depth: comment.depth,
+        collapsed: false,
+        descendant_count: count_descendants(comment),
     });
     for child in &comment.children {
         flatten_recursive(child, flat);
