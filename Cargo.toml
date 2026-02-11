@@ -1,0 +1,19 @@
+[package]
+name = "lurk"
+version = "0.1.0"
+edition = "2021"
+description = "Terminal news browser for Hacker News and Reddit"
+
+[dependencies]
+ratatui = "0.30"
+crossterm = "0.29"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+color-eyre = "0.6"
+open = "5"
+html-escape = "0.2"
+textwrap = "0.16"
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
