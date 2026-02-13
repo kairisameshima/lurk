@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 use color_eyre::Result;
-use crossterm::event::{self, Event as CrosstermEvent, KeyEvent};
+use crossterm::event::{self, Event as CrosstermEvent, KeyEvent, MouseEvent};
 use tokio::sync::mpsc;
 
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum Event {
     Key(KeyEvent),
+    Mouse(MouseEvent),
     Tick,
     Resize(u16, u16),
 }
@@ -21,12 +22,16 @@ impl EventHandler {
         let tick_rate = Duration::from_millis(tick_rate);
         let (tx, rx) = mpsc::unbounded_channel();
 
-        // Use spawn_blocking for crossterm's blocking I/O
         std::thread::spawn(move || loop {
             if event::poll(tick_rate).unwrap_or(false) {
                 match event::read() {
                     Ok(CrosstermEvent::Key(key)) => {
                         if tx.send(Event::Key(key)).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(CrosstermEvent::Mouse(mouse)) => {
+                        if tx.send(Event::Mouse(mouse)).is_err() {
                             break;
                         }
                     }

@@ -16,9 +16,12 @@ pub struct CommentTree {
     pub story: Option<Story>,
     pub comments: Vec<FlatComment>,
     pub selected: usize,
-    pub scroll_offset: usize,
+    /// Raw line offset for the comment area (not comment index)
+    pub line_offset: usize,
     pub loading: bool,
     pub error: Option<String>,
+    selection_moved: bool,
+    last_width: usize,
 }
 
 impl CommentTree {
@@ -27,9 +30,11 @@ impl CommentTree {
             story: None,
             comments: Vec::new(),
             selected: 0,
-            scroll_offset: 0,
+            line_offset: 0,
             loading: false,
             error: None,
+            selection_moved: false,
+            last_width: 80,
         }
     }
 
@@ -37,9 +42,44 @@ impl CommentTree {
         self.story = Some(story);
         self.comments.clear();
         self.selected = 0;
-        self.scroll_offset = 0;
+        self.line_offset = 0;
         self.loading = true;
         self.error = None;
+        self.selection_moved = false;
+    }
+
+    /// Calculate the starting line number for a given comment index among visible comments.
+    fn line_for_comment(&self, target_idx: usize, width: usize) -> usize {
+        let visible = self.visible_indices();
+        let mut line = 0;
+        for &idx in &visible {
+            if idx == target_idx {
+                return line;
+            }
+            line += self.comment_line_count(idx, width);
+        }
+        line
+    }
+
+    /// How many rendered lines a single comment takes (author + wrapped text + blank).
+    fn comment_line_count(&self, idx: usize, width: usize) -> usize {
+        let comment = &self.comments[idx];
+        let text_width = width
+            .saturating_sub(comment.depth * 2)
+            .saturating_sub(2)
+            .max(20);
+        let text_lines = if comment.collapsed {
+            0
+        } else {
+            textwrap::wrap(&comment.text, text_width).len()
+        };
+        1 + text_lines + 1 // author + text + blank
+    }
+
+    /// Total rendered lines for all visible comments.
+    fn total_lines(&self, width: usize) -> usize {
+        let visible = self.visible_indices();
+        visible.iter().map(|&idx| self.comment_line_count(idx, width)).sum()
     }
 
     /// Returns indices of comments that are currently visible (not hidden by a collapsed parent).
@@ -76,28 +116,29 @@ impl CommentTree {
         }
     }
 
-    fn ensure_visible(&mut self, area_height: usize) {
-        if area_height == 0 {
+    fn ensure_visible(&mut self, area_height: usize, width: usize) {
+        if area_height == 0 || self.comments.is_empty() {
             return;
         }
-        let visible_idx = self.visible_indices();
-        // Approximate: each comment takes ~4 lines, so viewport fits height/4 comments
-        let viewport_count = (area_height / 4).max(1);
 
-        let sel_pos = visible_idx
-            .iter()
-            .position(|&idx| idx == self.selected)
-            .unwrap_or(0);
-        let scroll_pos = visible_idx
-            .iter()
-            .position(|&idx| idx == self.scroll_offset)
-            .unwrap_or(0);
+        let sel_line = self.line_for_comment(self.selected, width);
+        let sel_height = self.comment_line_count(self.selected, width);
 
-        if sel_pos < scroll_pos {
-            self.scroll_offset = visible_idx[sel_pos];
-        } else if sel_pos >= scroll_pos + viewport_count {
-            let new_scroll = sel_pos.saturating_sub(viewport_count - 1);
-            self.scroll_offset = visible_idx[new_scroll];
+        // Keep ~2 lines of margin above the selected comment
+        let top_margin: usize = 2;
+        let target_top = sel_line.saturating_sub(top_margin);
+
+        // If selected comment is above viewport, scroll up to it
+        if sel_line < self.line_offset {
+            self.line_offset = sel_line;
+        }
+        // If selected comment's bottom is below viewport, scroll down
+        else if sel_line + sel_height > self.line_offset + area_height {
+            self.line_offset = (sel_line + sel_height).saturating_sub(area_height);
+        }
+        // Otherwise pin near top when scrolling down
+        else if target_top > self.line_offset {
+            self.line_offset = target_top;
         }
     }
 }
@@ -118,10 +159,12 @@ impl Component for CommentTree {
             }
             Action::NextItem => {
                 self.move_to_next_visible();
+                self.selection_moved = true;
                 None
             }
             Action::PrevItem => {
                 self.move_to_prev_visible();
+                self.selection_moved = true;
                 None
             }
             Action::CollapseComment => {
@@ -138,14 +181,30 @@ impl Component for CommentTree {
                 }
                 None
             }
+            Action::ScrollUp(n) => {
+                self.line_offset = self.line_offset.saturating_sub(*n as usize);
+                None
+            }
+            Action::ScrollDown(n) => {
+                let total = self.total_lines(self.last_width);
+                self.line_offset = (self.line_offset + *n as usize).min(total.saturating_sub(1));
+                None
+            }
             _ => None,
         }
     }
 
     fn render(&mut self, frame: &mut Frame, area: Rect) {
-        self.ensure_visible(area.height as usize);
-        let mut lines: Vec<Line> = Vec::new();
         let width = area.width as usize;
+        self.last_width = width;
+        if self.selection_moved {
+            // header takes some lines; approximate available height for comments
+            let header_approx = 4;
+            let avail = (area.height as usize).saturating_sub(header_approx);
+            self.ensure_visible(avail, width);
+            self.selection_moved = false;
+        }
+        let mut lines: Vec<Line> = Vec::new();
 
         // Story header
         if let Some(story) = &self.story {
@@ -221,7 +280,6 @@ impl Component for CommentTree {
         }
 
         let available_height = (area.height as usize).saturating_sub(header_lines);
-        let scroll = self.scroll_offset;
 
         // Define indent colors for visual depth cues
         let indent_colors = [
@@ -235,23 +293,7 @@ impl Component for CommentTree {
 
         let visible_idx = self.visible_indices();
 
-        // Calculate how many raw lines to skip for scroll_offset
-        let scroll_pos = visible_idx
-            .iter()
-            .position(|&idx| idx == scroll)
-            .unwrap_or(0);
-        let mut skip_lines = 0;
-        for &idx in &visible_idx[..scroll_pos] {
-            let comment = &self.comments[idx];
-            let text_width = width
-                .saturating_sub(comment.depth * 2)
-                .saturating_sub(2)
-                .max(20);
-            let wrapped = textwrap::wrap(&comment.text, text_width);
-            skip_lines += 1 + wrapped.len() + 1; // author + text lines + blank
-        }
-
-        // Build visible comment lines (only non-collapsed)
+        // Build all comment lines, then slice by line_offset
         let mut comment_lines: Vec<Line> = Vec::new();
 
         for &idx in &visible_idx {
@@ -314,7 +356,7 @@ impl Component for CommentTree {
         // Scroll and take visible portion
         let scrolled_lines: Vec<Line> = comment_lines
             .into_iter()
-            .skip(skip_lines)
+            .skip(self.line_offset)
             .take(available_height)
             .collect();
 

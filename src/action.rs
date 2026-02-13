@@ -11,6 +11,8 @@ pub enum Action {
     GoBack,
     CollapseComment,
     ExpandComment,
+    ScrollUp(u16),
+    ScrollDown(u16),
     NextSource,
     PrevSource,
     SelectHnSection(HnSection),

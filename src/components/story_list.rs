@@ -106,6 +106,17 @@ impl Component for StoryList {
                 self.scroll_offset = 0;
                 None
             }
+            Action::ScrollUp(n) => {
+                self.scroll_offset = self.scroll_offset.saturating_sub(*n as usize);
+                None
+            }
+            Action::ScrollDown(n) => {
+                let count = self.filtered_stories().len();
+                if count > 0 {
+                    self.scroll_offset = (self.scroll_offset + *n as usize).min(count.saturating_sub(1));
+                }
+                None
+            }
             _ => None,
         }
     }

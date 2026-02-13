@@ -1,5 +1,5 @@
 use color_eyre::Result;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc;
 
 use crate::action::Action;
@@ -83,6 +83,10 @@ impl App {
                     match event? {
                         Event::Key(key) => {
                             let action = self.handle_key(key);
+                            self.handle_action(action);
+                        }
+                        Event::Mouse(mouse) => {
+                            let action = self.handle_mouse(mouse);
                             self.handle_action(action);
                         }
                         Event::Tick => {}
@@ -175,6 +179,14 @@ impl App {
         }
     }
 
+    fn handle_mouse(&mut self, mouse: MouseEvent) -> Action {
+        match mouse.kind {
+            MouseEventKind::ScrollUp => Action::ScrollUp(3),
+            MouseEventKind::ScrollDown => Action::ScrollDown(3),
+            _ => Action::None,
+        }
+    }
+
     fn handle_input_key(&mut self, key: KeyEvent) -> Action {
         match key.code {
             KeyCode::Esc => {
@@ -247,7 +259,8 @@ impl App {
             Action::Quit => {
                 self.running = false;
             }
-            Action::NextItem | Action::PrevItem | Action::CollapseComment | Action::ExpandComment => {
+            Action::NextItem | Action::PrevItem | Action::CollapseComment | Action::ExpandComment
+            | Action::ScrollUp(_) | Action::ScrollDown(_) => {
                 match self.view {
                     View::Stories => {
                         self.story_list.handle_action(&action);
