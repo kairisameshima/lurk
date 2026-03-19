@@ -51,7 +51,7 @@ impl CommentTree {
     /// Calculate the starting line number for a given comment index among visible comments.
     fn line_for_comment(&self, target_idx: usize, width: usize) -> usize {
         let visible = self.visible_indices();
-        let mut line = 0;
+        let mut line = self.story_body_line_count(width);
         for &idx in &visible {
             if idx == target_idx {
                 return line;
@@ -79,7 +79,11 @@ impl CommentTree {
     /// Total rendered lines for all visible comments.
     fn total_lines(&self, width: usize) -> usize {
         let visible = self.visible_indices();
-        visible.iter().map(|&idx| self.comment_line_count(idx, width)).sum()
+        self.story_body_line_count(width)
+            + visible
+                .iter()
+                .map(|&idx| self.comment_line_count(idx, width))
+                .sum::<usize>()
     }
 
     /// Returns indices of comments that are currently visible (not hidden by a collapsed parent).
@@ -96,6 +100,34 @@ impl CommentTree {
             }
         }
         indices
+    }
+
+    fn story_body_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let Some(story) = &self.story else {
+            return Vec::new();
+        };
+        let Some(body) = &story.body_text else {
+            return Vec::new();
+        };
+
+        let mut lines = Vec::new();
+        let wrapped = textwrap::wrap(body, width.saturating_sub(2).max(20));
+        for wl in wrapped {
+            lines.push(Line::from(Span::styled(
+                format!(" {wl}"),
+                Style::default().fg(ratatui::style::Color::White),
+            )));
+        }
+
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+
+        lines
+    }
+
+    fn story_body_line_count(&self, width: usize) -> usize {
+        self.story_body_lines(width).len()
     }
 
     fn move_to_next_visible(&mut self) {
@@ -232,48 +264,61 @@ impl Component for CommentTree {
                     Style::default().fg(COLOR_META),
                 ),
             ]));
-            // Self-text body (Reddit text posts, HN Ask/Show)
-            if let Some(body) = &story.body_text {
-                lines.push(Line::default());
-                let wrapped = textwrap::wrap(body, width.saturating_sub(2).max(20));
-                for wl in &wrapped {
-                    lines.push(Line::from(Span::styled(
-                        format!(" {wl}"),
-                        Style::default().fg(ratatui::style::Color::White),
-                    )));
-                }
-            }
-
             lines.push(Line::from("─".repeat(width.min(80))));
             lines.push(Line::default());
         }
 
         let header_lines = lines.len();
+        let mut content_lines = self.story_body_lines(width);
 
         if self.loading {
-            let spinner_chars = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+            let spinner_chars = ['|', '/', '-', '\\'];
             let idx = (chrono::Utc::now().timestamp_millis() / 100) as usize % spinner_chars.len();
-            lines.push(Line::from(format!(" {} Loading comments...", spinner_chars[idx])));
+            content_lines.push(Line::from(format!(
+                " {} Loading comments...",
+                spinner_chars[idx]
+            )));
+            let available_height = (area.height as usize).saturating_sub(header_lines);
+            let scrolled_lines: Vec<Line> = content_lines
+                .into_iter()
+                .skip(self.line_offset)
+                .take(available_height)
+                .collect();
+            lines.extend(scrolled_lines);
             let p = Paragraph::new(lines);
             frame.render_widget(p, area);
             return;
         }
 
         if let Some(err) = &self.error {
-            lines.push(Line::from(Span::styled(
+            content_lines.push(Line::from(Span::styled(
                 format!(" Error: {err}"),
                 Style::default().fg(ratatui::style::Color::Red),
             )));
+            let available_height = (area.height as usize).saturating_sub(header_lines);
+            let scrolled_lines: Vec<Line> = content_lines
+                .into_iter()
+                .skip(self.line_offset)
+                .take(available_height)
+                .collect();
+            lines.extend(scrolled_lines);
             let p = Paragraph::new(lines);
             frame.render_widget(p, area);
             return;
         }
 
         if self.comments.is_empty() {
-            lines.push(Line::from(Span::styled(
+            content_lines.push(Line::from(Span::styled(
                 " No comments.",
                 Style::default().fg(COLOR_META),
             )));
+            let available_height = (area.height as usize).saturating_sub(header_lines);
+            let scrolled_lines: Vec<Line> = content_lines
+                .into_iter()
+                .skip(self.line_offset)
+                .take(available_height)
+                .collect();
+            lines.extend(scrolled_lines);
             let p = Paragraph::new(lines);
             frame.render_widget(p, area);
             return;
@@ -294,7 +339,7 @@ impl Component for CommentTree {
         let visible_idx = self.visible_indices();
 
         // Build all comment lines, then slice by line_offset
-        let mut comment_lines: Vec<Line> = Vec::new();
+        let mut comment_lines = content_lines;
 
         for &idx in &visible_idx {
             let comment = &self.comments[idx];
