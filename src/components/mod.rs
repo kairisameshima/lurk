@@ -1,3 +1,5 @@
+pub mod book_list;
+pub mod book_reader;
 pub mod command_bar;
 pub mod comment_tree;
 pub mod help_overlay;

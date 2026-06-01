@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use crate::api::types::{Comment, HnSection, Source, Story};
+use crate::pdf::BookContent;
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -22,6 +25,15 @@ pub enum Action {
     SubmitInput(String),
     CancelInput,
     SwitchSubreddit(String),
+
+    // Book/PDF actions
+    OpenLibrary,
+    LoadBook(PathBuf),
+    BookLoaded(BookContent),
+    BookError(String),
+    ToggleChapterList,
+    GoToChapter(usize), // chapter index
+    ToggleAnnotations,
 
     // Async results
     LoadStories(Source),

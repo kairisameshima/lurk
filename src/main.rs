@@ -4,6 +4,8 @@ mod app;
 mod components;
 mod config;
 mod event;
+mod glossary;
+mod pdf;
 mod tui;
 
 use std::io::IsTerminal;

@@ -11,10 +11,22 @@ use crate::config::*;
 
 use super::Component;
 
+#[derive(Debug, Clone)]
+pub enum ViewMode {
+    Stories,
+    Comments,
+    Library(usize),
+    Reading {
+        chapter: Option<String>,
+        annotations: bool,
+    },
+}
+
 pub struct StatusBar {
     pub source: Source,
     pub item_count: usize,
     pub viewing_comments: bool,
+    pub view: ViewMode,
 }
 
 impl StatusBar {
@@ -23,24 +35,42 @@ impl StatusBar {
             source: Source::HackerNews(crate::api::types::HnSection::Top),
             item_count: 0,
             viewing_comments: false,
+            view: ViewMode::Stories,
         }
     }
 }
 
 impl Component for StatusBar {
     fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let source_label = self.source.label();
-
-        let context = if self.viewing_comments {
-            format!("{source_label} > Comments")
-        } else {
-            format!("{source_label} | {} items", self.item_count)
-        };
-
-        let keys = if self.viewing_comments {
-            "j/k:nav  h/l:fold  o:open  Esc:back  q:quit"
-        } else {
-            "j/k:nav  Enter:comments  o:open  Tab:source  /:search  ?:help  q:quit"
+        let (context, keys) = match &self.view {
+            ViewMode::Stories => {
+                let source_label = self.source.label();
+                (
+                    format!("{source_label} | {} items", self.item_count),
+                    "j/k:nav  Enter:comments  o:open  Tab:source  /:search  b:build  ?:help  q:quit",
+                )
+            }
+            ViewMode::Comments => {
+                let source_label = self.source.label();
+                (
+                    format!("{source_label} > Comments"),
+                    "j/k:nav  h/l:fold  o:open  Esc:back  q:quit",
+                )
+            }
+            ViewMode::Library(n) => (
+                format!("cargo build | {n} crates"),
+                "j/k:nav  Enter:compile  Esc:back  q:quit",
+            ),
+            ViewMode::Reading { ref chapter, annotations } => {
+                let ch_display = chapter
+                    .as_deref()
+                    .unwrap_or("warnings");
+                let ann = if *annotations { " [annotations ON]" } else { "" };
+                (
+                    format!("cargo build --release | {ch_display}{ann}"),
+                    "j/k:scroll  c:chapters  a:annotations  Esc:back  q:quit",
+                )
+            }
         };
 
         let line = Line::from(vec![

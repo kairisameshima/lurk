@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Narrator — ElevenLabs</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161922;
+    --ink: #e6e6e6;
+    --muted: #8a93a6;
+    --accent: #6ea8ff;
+    --accent-press: #5189db;
+    --danger: #ff6b6b;
+    --border: #2a2f3a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  }
+  main {
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 24px 20px 60px;
+  }
+  h1 { font-size: 20px; margin: 0 0 16px; letter-spacing: 0.2px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > * { min-width: 0; }
+  label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+  input, select, textarea, button {
+    background: #11131a;
+    color: var(--ink);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font: inherit;
+  }
+  input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  textarea {
+    width: 100%;
+    min-height: 320px;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  button {
+    cursor: pointer;
+    background: #1d2230;
+    transition: background 80ms ease;
+  }
+  button:hover:not(:disabled) { background: #242b3c; }
+  button:active:not(:disabled) { background: #2c3550; }
+  button.primary { background: var(--accent); color: #0a0e16; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--accent-press); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .grow { flex: 1 1 200px; }
+  .status {
+    font-size: 13px;
+    color: var(--muted);
+    margin-top: 8px;
+    min-height: 1.5em;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .status.error { color: var(--danger); }
+  .controls { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .small { font-size: 12px; color: var(--muted); }
+  audio { display: none; }
+  .key-row input { flex: 1 1 320px; }
+  .key-row select { flex: 1 1 220px; }
+  .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Narrator</h1>
+
+  <section class="panel">
+    <div class="row key-row">
+      <div class="grow">
+        <label for="apiKey">ElevenLabs API key</label>
+        <input id="apiKey" type="password" placeholder="sk_..." autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="grow">
+        <label for="voice">Voice</label>
+        <select id="voice"><option value="">— refresh to load voices —</option></select>
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <button id="refreshVoices" type="button">Refresh voices</button>
+      </div>
+    </div>
+    <div class="opts" style="margin-top: 10px;">
+      <div>
+        <label for="model">Model</label>
+        <select id="model">
+          <option value="eleven_turbo_v2_5" selected>eleven_turbo_v2_5 (fast, cheap)</option>
+          <option value="eleven_multilingual_v2">eleven_multilingual_v2 (higher quality)</option>
+          <option value="eleven_monolingual_v1">eleven_monolingual_v1</option>
+        </select>
+      </div>
+      <div>
+        <label for="chunkSize">Chunk size (chars)</label>
+        <input id="chunkSize" type="number" min="500" max="4500" step="100" value="2000" />
+      </div>
+      <div>
+        <label for="stability">Stability (0–1)</label>
+        <input id="stability" type="number" min="0" max="1" step="0.05" value="0.5" />
+      </div>
+      <div>
+        <label for="similarity">Similarity boost (0–1)</label>
+        <input id="similarity" type="number" min="0" max="1" step="0.05" value="0.75" />
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <label for="text">Paste a book (or any text). Long input is auto-chunked at sentence boundaries.</label>
+    <textarea id="text" placeholder="Paste here..." spellcheck="false"></textarea>
+    <div class="controls">
+      <button id="play" type="button" class="primary">▶ Play</button>
+      <button id="pause" type="button" disabled>⏸ Pause</button>
+      <button id="resume" type="button" disabled>⏵ Resume</button>
+      <button id="stop" type="button" disabled>⏹ Stop</button>
+      <button id="clear" type="button" title="Clear pasted text">Clear text</button>
+    </div>
+    <div id="status" class="status">Ready.</div>
+  </section>
+
+  <audio id="audio" preload="auto"></audio>
+  <p class="small">Your API key and text are saved in this browser's localStorage. Audio requests go only to api.elevenlabs.io.</p>
+</main>
+
+<script>
+(() => {
+  const ELEVEN_HOST = "https://api.elevenlabs.io";
+  const KEY_STORAGE = "xi-api-key";
+  const TEXT_STORAGE = "narrator-text";
+  const VOICE_STORAGE = "narrator-voice";
+  const MODEL_STORAGE = "narrator-model";
+
+  const $ = (id) => document.getElementById(id);
+  const apiKeyEl = $("apiKey");
+  const voiceEl = $("voice");
+  const modelEl = $("model");
+  const chunkSizeEl = $("chunkSize");
+  const stabilityEl = $("stability");
+  const similarityEl = $("similarity");
+  const textEl = $("text");
+  const statusEl = $("status");
+  const audioEl = $("audio");
+  const playBtn = $("play");
+  const pauseBtn = $("pause");
+  const resumeBtn = $("resume");
+  const stopBtn = $("stop");
+  const clearBtn = $("clear");
+  const refreshBtn = $("refreshVoices");
+
+  // --- persistence ---
+  apiKeyEl.value = localStorage.getItem(KEY_STORAGE) || "";
+  textEl.value = localStorage.getItem(TEXT_STORAGE) || "";
+  modelEl.value = localStorage.getItem(MODEL_STORAGE) || modelEl.value;
+
+  apiKeyEl.addEventListener("input", () => localStorage.setItem(KEY_STORAGE, apiKeyEl.value));
+  textEl.addEventListener("input", () => localStorage.setItem(TEXT_STORAGE, textEl.value));
+  modelEl.addEventListener("change", () => localStorage.setItem(MODEL_STORAGE, modelEl.value));
+  voiceEl.addEventListener("change", () => localStorage.setItem(VOICE_STORAGE, voiceEl.value));
+
+  // --- state ---
+  let queue = [];           // array of chunk strings
+  let currentIdx = 0;       // index of chunk currently playing
+  let prefetchBuf = null;   // { idx, blobUrl }
+  let prefetchAbort = null; // AbortController for in-flight prefetch
+  let activeBlobUrl = null; // url currently set on audio element
+  let playing = false;
+  let stopped = false;
+
+  const setStatus = (msg, isError = false) => {
+    statusEl.textContent = msg;
+    statusEl.classList.toggle("error", !!isError);
+  };
+
+  const setPlaybackControls = ({ canPlay, canPause, canResume, canStop }) => {
+    playBtn.disabled = !canPlay;
+    pauseBtn.disabled = !canPause;
+    resumeBtn.disabled = !canResume;
+    stopBtn.disabled = !canStop;
+  };
+  setPlaybackControls({ canPlay: true, canPause: false, canResume: false, canStop: false });
+
+  // --- chunking ---
+  // Greedy sentence-boundary chunker. Falls back to word boundaries if a sentence is longer than the target.
+  const chunkText = (text, targetSize) => {
+    const cleaned = text.replace(/\s+/g, " ").trim();
+    if (!cleaned) return [];
+    if (cleaned.length <= targetSize) return [cleaned];
+
+    const sentencePattern = /[^.!?]+[.!?]+(?:["')\]]+)?\s*|[^.!?]+$/g;
+    const sentences = cleaned.match(sentencePattern) || [cleaned];
+
+    const out = [];
+    let buf = "";
+    for (const raw of sentences) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (s.length > targetSize) {
+        if (buf) { out.push(buf); buf = ""; }
+        // split overlong sentence at word boundaries
+        const words = s.split(" ");
+        let sub = "";
+        for (const w of words) {
+          if ((sub + " " + w).trim().length > targetSize) {
+            out.push(sub.trim());
+            sub = w;
+          } else {
+            sub = sub ? sub + " " + w : w;
+          }
+        }
+        if (sub) out.push(sub.trim());
+        continue;
+      }
+      if ((buf + " " + s).trim().length > targetSize) {
+        out.push(buf.trim());
+        buf = s;
+      } else {
+        buf = buf ? buf + " " + s : s;
+      }
+    }
+    if (buf) out.push(buf.trim());
+    return out;
+  };
+
+  // --- voices ---
+  const loadVoices = async () => {
+    const key = apiKeyEl.value.trim();
+    if (!key) { setStatus("Enter your API key first.", true); return; }
+    setStatus("Loading voices...");
+    try {
+      const res = await fetch(`${ELEVEN_HOST}/v1/voices`, {
+        method: "GET",
+        headers: { "xi-api-key": key, "Accept": "application/json" },
+      });
+      if (!res.ok) {
+        const body = await res.text();
+        setStatus(`Voices error ${res.status}: ${body.slice(0, 200)}`, true);
+        return;
+      }
+      const data = await res.json();
+      const saved = localStorage.getItem(VOICE_STORAGE);
+      voiceEl.innerHTML = "";
+      for (const v of data.voices || []) {
+        const opt = document.createElement("option");
+        opt.value = v.voice_id;
+        opt.textContent = `${v.name}${v.category ? " — " + v.category : ""}`;
+        voiceEl.appendChild(opt);
+      }
+      if (saved && [...voiceEl.options].some(o => o.value === saved)) {
+        voiceEl.value = saved;
+      } else if (voiceEl.options.length) {
+        voiceEl.value = voiceEl.options[0].value;
+        localStorage.setItem(VOICE_STORAGE, voiceEl.value);
+      }
+      setStatus(`Loaded ${data.voices?.length || 0} voices.`);
+    } catch (err) {
+      setStatus(`Voices fetch failed: ${err.message}`, true);
+    }
+  };
+
+  // --- synthesis ---
+  const synthesizeChunk = async (chunkText, signal) => {
+    const key = apiKeyEl.value.trim();
+    const voiceId = voiceEl.value;
+    if (!key) throw new Error("Missing API key");
+    if (!voiceId) throw new Error("No voice selected");
+
+    const url = `${ELEVEN_HOST}/v1/text-to-speech/${encodeURIComponent(voiceId)}`;
+    const body = {
+      text: chunkText,
+      model_id: modelEl.value,
+      voice_settings: {
+        stability: parseFloat(stabilityEl.value) || 0.5,
+        similarity_boost: parseFloat(similarityEl.value) || 0.75,
+      },
+    };
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "xi-api-key": key,
+        "Content-Type": "application/json",
+        "Accept": "audio/mpeg",
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`TTS ${res.status}: ${errText.slice(0, 300)}`);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  };
+
+  // --- playback orchestration ---
+  const revokeActive = () => {
+    if (activeBlobUrl) { URL.revokeObjectURL(activeBlobUrl); activeBlobUrl = null; }
+  };
+
+  const beginPrefetch = (idx) => {
+    if (idx >= queue.length) return;
+    prefetchAbort = new AbortController();
+    const myIdx = idx;
+    synthesizeChunk(queue[idx], prefetchAbort.signal)
+      .then(blobUrl => {
+        if (stopped) { URL.revokeObjectURL(blobUrl); return; }
+        prefetchBuf = { idx: myIdx, blobUrl };
+      })
+      .catch(err => {
+        if (stopped || err.name === "AbortError") return;
+        setStatus(`Chunk ${myIdx + 1} synth error: ${err.message}`, true);
+      });
+  };
+
+  const playIdx = async (idx) => {
+    currentIdx = idx;
+    setStatus(`Chunk ${idx + 1} of ${queue.length} — synthesizing...`);
+    let blobUrl;
+    try {
+      if (prefetchBuf && prefetchBuf.idx === idx) {
+        blobUrl = prefetchBuf.blobUrl;
+        prefetchBuf = null;
+      } else {
+        // either first chunk or prefetch wasn't ready yet
+        if (prefetchAbort) { prefetchAbort.abort(); prefetchAbort = null; }
+        blobUrl = await synthesizeChunk(queue[idx], null);
+      }
+    } catch (err) {
+      setStatus(`Chunk ${idx + 1} synth error: ${err.message}`, true);
+      finish();
+      return;
+    }
+    if (stopped) { URL.revokeObjectURL(blobUrl); return; }
+
+    revokeActive();
+    activeBlobUrl = blobUrl;
+    audioEl.src = blobUrl;
+    setStatus(`Chunk ${idx + 1} of ${queue.length} — playing.`);
+    try {
+      await audioEl.play();
+    } catch (err) {
+      setStatus(`Playback failed: ${err.message}`, true);
+      finish();
+      return;
+    }
+    setPlaybackControls({ canPlay: false, canPause: true, canResume: false, canStop: true });
+
+    // start prefetch of next chunk
+    if (idx + 1 < queue.length) beginPrefetch(idx + 1);
+  };
+
+  const finish = () => {
+    playing = false;
+    if (prefetchAbort) { prefetchAbort.abort(); prefetchAbort = null; }
+    if (prefetchBuf) { URL.revokeObjectURL(prefetchBuf.blobUrl); prefetchBuf = null; }
+    revokeActive();
+    setPlaybackControls({ canPlay: true, canPause: false, canResume: false, canStop: false });
+  };
+
+  audioEl.addEventListener("ended", () => {
+    if (stopped) return;
+    if (currentIdx + 1 < queue.length) {
+      playIdx(currentIdx + 1);
+    } else {
+      setStatus(`Done — ${queue.length} chunks played.`);
+      finish();
+    }
+  });
+
+  playBtn.addEventListener("click", async () => {
+    const text = textEl.value;
+    if (!text.trim()) { setStatus("Nothing to read — paste some text first.", true); return; }
+    if (!apiKeyEl.value.trim()) { setStatus("Enter your ElevenLabs API key.", true); return; }
+    if (!voiceEl.value) { setStatus("Pick a voice (use 'Refresh voices').", true); return; }
+
+    const target = Math.max(500, Math.min(4500, parseInt(chunkSizeEl.value, 10) || 2000));
+    queue = chunkText(text, target);
+    if (!queue.length) { setStatus("Could not chunk text.", true); return; }
+    stopped = false;
+    playing = true;
+    setStatus(`Queued ${queue.length} chunk(s). Starting...`);
+    await playIdx(0);
+  });
+
+  pauseBtn.addEventListener("click", () => {
+    audioEl.pause();
+    setPlaybackControls({ canPlay: false, canPause: false, canResume: true, canStop: true });
+    setStatus(`Paused on chunk ${currentIdx + 1} of ${queue.length}.`);
+  });
+
+  resumeBtn.addEventListener("click", () => {
+    audioEl.play().then(() => {
+      setPlaybackControls({ canPlay: false, canPause: true, canResume: false, canStop: true });
+      setStatus(`Resumed on chunk ${currentIdx + 1} of ${queue.length}.`);
+    }).catch(err => setStatus(`Resume failed: ${err.message}`, true));
+  });
+
+  stopBtn.addEventListener("click", () => {
+    stopped = true;
+    audioEl.pause();
+    audioEl.removeAttribute("src");
+    audioEl.load();
+    setStatus("Stopped.");
+    finish();
+  });
+
+  clearBtn.addEventListener("click", () => {
+    textEl.value = "";
+    localStorage.removeItem(TEXT_STORAGE);
+    setStatus("Text cleared.");
+  });
+
+  refreshBtn.addEventListener("click", loadVoices);
+
+  // Auto-load voices if a key is already present
+  if (apiKeyEl.value.trim()) loadVoices();
+})();
+</script>
+</body>
+</html>

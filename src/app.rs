@@ -6,6 +6,8 @@ use crate::action::Action;
 use crate::api::hn::HnClient;
 use crate::api::reddit::RedditClient;
 use crate::api::types::{HnSection, Source};
+use crate::components::book_list::BookList;
+use crate::components::book_reader::BookReader;
 use crate::components::command_bar::{CommandBar, InputMode};
 use crate::components::comment_tree::CommentTree;
 use crate::components::help_overlay::HelpOverlay;
@@ -13,14 +15,17 @@ use crate::components::source_tabs::SourceTabs;
 use crate::components::status_bar::StatusBar;
 use crate::components::story_list::StoryList;
 use crate::components::Component;
-use crate::config::DEFAULT_SUBREDDITS;
+use crate::config::{DEFAULT_SUBREDDITS, LIBRARY_DIRS};
 use crate::event::{Event, EventHandler};
+use crate::pdf;
 use crate::tui;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum View {
     Stories,
     Comments,
+    Library,
+    Reading,
 }
 
 pub struct App {
@@ -29,6 +34,8 @@ pub struct App {
     source_tabs: SourceTabs,
     story_list: StoryList,
     comment_tree: CommentTree,
+    book_list: BookList,
+    book_reader: BookReader,
     status_bar: StatusBar,
     command_bar: CommandBar,
     help_overlay: HelpOverlay,
@@ -49,12 +56,17 @@ impl App {
             sources.push(Source::Reddit(sub.to_string()));
         }
 
+        // Scan PDFs directory
+        let books = pdf::scan_library(LIBRARY_DIRS);
+
         Self {
             running: true,
             view: View::Stories,
             source_tabs: SourceTabs::new(sources),
             story_list: StoryList::new(),
             comment_tree: CommentTree::new(),
+            book_list: BookList::new(books),
+            book_reader: BookReader::new(),
             status_bar: StatusBar::new(),
             command_bar: CommandBar::new(),
             help_overlay: HelpOverlay::new(),
@@ -127,14 +139,46 @@ impl App {
             // Navigation: j/k (QWERTY) + s/f (Colemak) + arrows
             KeyCode::Char('j') | KeyCode::Char('s') | KeyCode::Down => Action::NextItem,
             KeyCode::Char('k') | KeyCode::Char('f') | KeyCode::Up => Action::PrevItem,
-            KeyCode::Enter => {
+            KeyCode::Enter => match self.view {
+                View::Stories => Action::OpenComments,
+                View::Library => {
+                    if let Some(book) = self.book_list.selected_book() {
+                        Action::LoadBook(book.path.clone())
+                    } else {
+                        Action::None
+                    }
+                }
+                View::Reading => {
+                    if self.book_reader.chapter_list_visible {
+                        Action::GoToChapter(self.book_reader.chapter_list_selected)
+                    } else {
+                        Action::None
+                    }
+                }
+                _ => Action::None,
+            },
+            KeyCode::Char('o') => Action::OpenLink,
+            KeyCode::Char('b') => {
                 if self.view == View::Stories {
-                    Action::OpenComments
+                    Action::OpenLibrary
                 } else {
                     Action::None
                 }
             }
-            KeyCode::Char('o') => Action::OpenLink,
+            KeyCode::Char('c') => {
+                if self.view == View::Reading {
+                    Action::ToggleChapterList
+                } else {
+                    Action::None
+                }
+            }
+            KeyCode::Char('a') => {
+                if self.view == View::Reading {
+                    Action::ToggleAnnotations
+                } else {
+                    Action::None
+                }
+            }
             // Collapse/expand: h/l (QWERTY) + r/t (Colemak) + arrows
             KeyCode::Left | KeyCode::Char('h') | KeyCode::Char('r') => {
                 if self.view == View::Comments {
@@ -150,13 +194,18 @@ impl App {
                     Action::None
                 }
             }
-            KeyCode::Esc => {
-                if self.view == View::Comments {
-                    Action::GoBack
-                } else {
-                    Action::None
+            KeyCode::Esc => match self.view {
+                View::Comments => Action::GoBack,
+                View::Library => Action::GoBack,
+                View::Reading => {
+                    if self.book_reader.chapter_list_visible {
+                        Action::ToggleChapterList
+                    } else {
+                        Action::GoBack
+                    }
                 }
-            }
+                _ => Action::None,
+            },
             KeyCode::Tab => {
                 if key.modifiers.contains(KeyModifiers::SHIFT) {
                     Action::PrevSource
@@ -203,9 +252,11 @@ impl App {
                     match mode {
                         InputMode::Search => Action::SubmitInput(input),
                         InputMode::Command => {
-                            // Parse command: ":sub name", ":r/name", or just ":name"
+                            // Parse command
                             let trimmed = input.trim();
-                            if let Some(sub) = trimmed.strip_prefix("sub ") {
+                            if trimmed == "build" || trimmed == "make" {
+                                Action::OpenLibrary
+                            } else if let Some(sub) = trimmed.strip_prefix("sub ") {
                                 Action::SwitchSubreddit(sub.trim().to_string())
                             } else if let Some(sub) = trimmed.strip_prefix("r/") {
                                 Action::SwitchSubreddit(sub.trim().to_string())
@@ -257,6 +308,7 @@ impl App {
     fn handle_action(&mut self, action: Action) {
         match &action {
             Action::Quit => {
+                self.save_reading_progress();
                 self.running = false;
             }
             Action::NextItem | Action::PrevItem | Action::CollapseComment | Action::ExpandComment
@@ -267,6 +319,12 @@ impl App {
                     }
                     View::Comments => {
                         self.comment_tree.handle_action(&action);
+                    }
+                    View::Library => {
+                        self.book_list.handle_action(&action);
+                    }
+                    View::Reading => {
+                        self.book_reader.handle_action(&action);
                     }
                 }
                 self.update_status_bar();
@@ -319,16 +377,66 @@ impl App {
                         .story
                         .as_ref()
                         .and_then(|s| s.url.clone().or_else(|| Some(s.permalink.clone()))),
+                    View::Library | View::Reading => None,
                 };
                 if let Some(url) = url {
                     let _ = open::that(&url);
                 }
             }
             Action::GoBack => {
-                if self.view == View::Comments {
-                    self.view = View::Stories;
-                    self.update_status_bar();
+                match self.view {
+                    View::Comments => self.view = View::Stories,
+                    View::Library => self.view = View::Stories,
+                    View::Reading => {
+                        self.save_reading_progress();
+                        self.view = View::Library;
+                    }
+                    View::Stories => {}
                 }
+                self.update_status_bar();
+            }
+            Action::OpenLibrary => {
+                // Rescan in case new PDFs were added
+                self.book_list.books = pdf::scan_library(LIBRARY_DIRS);
+                self.view = View::Library;
+                self.update_status_bar();
+            }
+            Action::LoadBook(path) => {
+                let filename = path
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                self.book_reader.open_loading(filename);
+                let tx = self.action_tx.clone();
+                let path = path.clone();
+                tokio::task::spawn_blocking(move || {
+                    match pdf::extract_book(&path) {
+                        Ok(content) => {
+                            let _ = tx.send(Action::BookLoaded(content));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(Action::BookError(e.to_string()));
+                        }
+                    }
+                });
+                self.view = View::Reading;
+                self.update_status_bar();
+            }
+            Action::BookLoaded(content) => {
+                self.book_reader.set_content(content.clone());
+                // Restore saved reading position
+                if let Some(filename) = &self.book_reader.current_filename {
+                    if let Some(offset) = pdf::get_progress(filename) {
+                        self.book_reader.restore_offset(offset);
+                    }
+                }
+            }
+            Action::BookError(err) => {
+                self.book_reader.set_error(err.clone());
+            }
+            Action::ToggleChapterList | Action::GoToChapter(_) | Action::ToggleAnnotations => {
+                self.book_reader.handle_action(&action);
+                self.update_status_bar();
             }
             Action::NextSource => {
                 self.source_tabs.next();
@@ -422,10 +530,30 @@ impl App {
         }
     }
 
+    fn save_reading_progress(&self) {
+        if let Some(filename) = &self.book_reader.current_filename {
+            if self.book_reader.content.is_some() {
+                pdf::save_progress(filename, self.book_reader.line_offset);
+            }
+        }
+    }
+
     fn update_status_bar(&mut self) {
         self.status_bar.source = self.source_tabs.active_source().clone();
         self.status_bar.item_count = self.story_list.filtered_stories().len();
         self.status_bar.viewing_comments = self.view == View::Comments;
+        self.status_bar.view = match self.view {
+            View::Stories => crate::components::status_bar::ViewMode::Stories,
+            View::Comments => crate::components::status_bar::ViewMode::Comments,
+            View::Library => crate::components::status_bar::ViewMode::Library(self.book_list.books.len()),
+            View::Reading => {
+                let ch_title = self.book_reader.current_chapter_title().map(|s| s.to_string());
+                crate::components::status_bar::ViewMode::Reading {
+                    chapter: ch_title,
+                    annotations: self.book_reader.annotations_visible,
+                }
+            }
+        };
     }
 
     fn render(&mut self, frame: &mut ratatui::Frame) {
@@ -446,6 +574,8 @@ impl App {
         match self.view {
             View::Stories => self.story_list.render(frame, chunks[1]),
             View::Comments => self.comment_tree.render(frame, chunks[1]),
+            View::Library => self.book_list.render(frame, chunks[1]),
+            View::Reading => self.book_reader.render(frame, chunks[1]),
         }
 
         self.status_bar.render(frame, chunks[2]);
