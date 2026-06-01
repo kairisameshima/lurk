@@ -57,4 +57,4 @@ Press `:build` (or `b` from the library view) to scan and open the library.
 
 ## License
 
-Personal project — not yet licensed for redistribution.
+[MIT](LICENSE) © 2026 Kairi Sameshima
