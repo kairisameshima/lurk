@@ -96,16 +96,26 @@ fn title_from_path(path: &Path) -> String {
 }
 
 fn paragraphs_from_text(raw: &str) -> Vec<String> {
-    raw.split("\n\n")
-        .map(|p| {
-            p.lines()
-                .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .filter(|p| !p.is_empty())
-        .collect()
+    // Split on blank lines rather than the literal "\n\n" — EPUB sources often
+    // use \r\n line endings and indentation whitespace between block tags,
+    // which would otherwise merge whole chapters into one paragraph.
+    let mut paragraphs = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !current.is_empty() {
+                paragraphs.push(current.join(" "));
+                current.clear();
+            }
+        } else {
+            current.push(trimmed);
+        }
+    }
+    if !current.is_empty() {
+        paragraphs.push(current.join(" "));
+    }
+    paragraphs
 }
 
 fn extract_pdf(path: &Path) -> Result<BookContent> {
