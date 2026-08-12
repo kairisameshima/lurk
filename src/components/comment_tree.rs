@@ -189,6 +189,19 @@ impl Component for CommentTree {
                 self.loading = false;
                 None
             }
+            Action::ArticleLoaded(text) => {
+                if let Some(story) = &mut self.story {
+                    story.body_text = Some(text.clone());
+                }
+                self.loading = false;
+                self.error = None;
+                None
+            }
+            Action::ArticleError(err) => {
+                self.error = Some(err.clone());
+                self.loading = false;
+                None
+            }
             Action::NextItem => {
                 self.move_to_next_visible();
                 self.selection_moved = true;
@@ -256,17 +269,30 @@ impl Component for CommentTree {
                 ),
                 Span::styled(domain_part, Style::default().fg(COLOR_URL)),
             ]));
-            lines.push(Line::from(vec![
-                Span::styled(format!("▲ {} ", story.score), Style::default().fg(COLOR_SCORE)),
-                Span::styled(format!("by {} ", story.author), Style::default().fg(COLOR_AUTHOR)),
-                Span::styled(
-                    format!("| {} | {} comments", story.time_ago(), story.comment_count),
-                    Style::default().fg(COLOR_META),
-                ),
-            ]));
+            if story.source.is_rss() {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("by {} ", story.author), Style::default().fg(COLOR_AUTHOR)),
+                    Span::styled(format!("| {}", story.time_ago()), Style::default().fg(COLOR_META)),
+                ]));
+            } else {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("▲ {} ", story.score), Style::default().fg(COLOR_SCORE)),
+                    Span::styled(format!("by {} ", story.author), Style::default().fg(COLOR_AUTHOR)),
+                    Span::styled(
+                        format!("| {} | {} comments", story.time_ago(), story.comment_count),
+                        Style::default().fg(COLOR_META),
+                    ),
+                ]));
+            }
             lines.push(Line::from("─".repeat(width.min(80))));
             lines.push(Line::default());
         }
+
+        let is_rss = self
+            .story
+            .as_ref()
+            .map(|s| s.source.is_rss())
+            .unwrap_or(false);
 
         let header_lines = lines.len();
         let mut content_lines = self.story_body_lines(width);
@@ -274,8 +300,9 @@ impl Component for CommentTree {
         if self.loading {
             let spinner_chars = ['|', '/', '-', '\\'];
             let idx = (chrono::Utc::now().timestamp_millis() / 100) as usize % spinner_chars.len();
+            let what = if is_rss { "article" } else { "comments" };
             content_lines.push(Line::from(format!(
-                " {} Loading comments...",
+                " {} Loading {what}...",
                 spinner_chars[idx]
             )));
             let available_height = (area.height as usize).saturating_sub(header_lines);
@@ -308,10 +335,14 @@ impl Component for CommentTree {
         }
 
         if self.comments.is_empty() {
-            content_lines.push(Line::from(Span::styled(
-                " No comments.",
-                Style::default().fg(COLOR_META),
-            )));
+            // RSS stories have no comment thread — the body IS the content, so
+            // don't tack on a "No comments." line under the article.
+            if !is_rss {
+                content_lines.push(Line::from(Span::styled(
+                    " No comments.",
+                    Style::default().fg(COLOR_META),
+                )));
+            }
             let available_height = (area.height as usize).saturating_sub(header_lines);
             let scrolled_lines: Vec<Line> = content_lines
                 .into_iter()

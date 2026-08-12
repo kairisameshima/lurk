@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use crate::action::Action;
 use crate::api::hn::HnClient;
 use crate::api::reddit::RedditClient;
+use crate::api::rss::RssClient;
 use crate::api::types::{HnSection, Source};
 use crate::components::book_list::BookList;
 use crate::components::book_reader::BookReader;
@@ -15,7 +16,7 @@ use crate::components::source_tabs::SourceTabs;
 use crate::components::status_bar::StatusBar;
 use crate::components::story_list::StoryList;
 use crate::components::Component;
-use crate::config::{DEFAULT_SUBREDDITS, LIBRARY_DIRS};
+use crate::config::{DEFAULT_FEEDS, LIBRARY_DIRS, STORY_PREFETCH_LOOKAHEAD};
 use crate::event::{Event, EventHandler};
 use crate::pdf;
 use crate::tui;
@@ -47,13 +48,21 @@ impl App {
     pub fn new() -> Self {
         let (action_tx, action_rx) = mpsc::unbounded_channel();
 
-        // Build source list: HN sections + default subreddits
+        // Build source list: HN sections + RSS feeds.
         let mut sources: Vec<Source> = vec![
             Source::HackerNews(HnSection::Top),
             Source::HackerNews(HnSection::New),
+            Source::HackerNews(HnSection::Active),
         ];
-        for sub in DEFAULT_SUBREDDITS {
-            sources.push(Source::Reddit(sub.to_string()));
+        // Reddit disabled — the API stopped working. Re-enable by uncommenting:
+        // for sub in DEFAULT_SUBREDDITS {
+        //     sources.push(Source::Reddit(sub.to_string()));
+        // }
+        for (name, feed_url) in DEFAULT_FEEDS {
+            sources.push(Source::Rss {
+                name: name.to_string(),
+                feed_url: feed_url.to_string(),
+            });
         }
 
         // Scan PDFs directory
@@ -224,6 +233,7 @@ impl App {
             KeyCode::Char('4') => Action::SelectHnSection(HnSection::Ask),
             KeyCode::Char('5') => Action::SelectHnSection(HnSection::Show),
             KeyCode::Char('6') => Action::SelectHnSection(HnSection::Jobs),
+            KeyCode::Char('7') => Action::SelectHnSection(HnSection::Active),
             _ => Action::None,
         }
     }
@@ -254,16 +264,29 @@ impl App {
                         InputMode::Command => {
                             // Parse command
                             let trimmed = input.trim();
+                            let mut parts = trimmed.split_whitespace();
+                            let cmd = parts.next().unwrap_or("");
+                            let arg = parts.next();
                             if trimmed == "build" || trimmed == "make" {
                                 Action::OpenLibrary
-                            } else if let Some(sub) = trimmed.strip_prefix("sub ") {
-                                Action::SwitchSubreddit(sub.trim().to_string())
-                            } else if let Some(sub) = trimmed.strip_prefix("r/") {
-                                Action::SwitchSubreddit(sub.trim().to_string())
-                            } else if !trimmed.is_empty() {
-                                // Bare name — treat as subreddit
-                                Action::SwitchSubreddit(trimmed.to_string())
+                            } else if cmd == "comments" || cmd == "c" {
+                                // ":comments N" filters to stories with >= N
+                                // comments and sorts by count; bare/0/off clears.
+                                match arg {
+                                    None | Some("off") | Some("clear") => {
+                                        Action::SetMinComments(None)
+                                    }
+                                    Some(n) => match n.parse::<i64>() {
+                                        Ok(0) => Action::SetMinComments(None),
+                                        Ok(n) => Action::SetMinComments(Some(n)),
+                                        Err(_) => Action::None,
+                                    },
+                                }
                             } else {
+                                // Reddit subreddit switching disabled — the API
+                                // stopped working. Re-enable by restoring:
+                                //   "sub <name>" / "r/<name>" / bare name
+                                //     => Action::SwitchSubreddit(...)
                                 Action::None
                             }
                         }
@@ -328,6 +351,7 @@ impl App {
                     }
                 }
                 self.update_status_bar();
+                self.maybe_load_more();
             }
             Action::OpenComments => {
                 if let Some(story) = self.story_list.selected_story().cloned() {
@@ -335,16 +359,20 @@ impl App {
                     self.comment_tree.open(story.clone());
                     self.update_status_bar();
 
-                    // Spawn async comment fetch
+                    // Spawn async fetch: comments for HN/Reddit, article body for RSS.
                     let tx = self.action_tx.clone();
                     let source = story.source.clone();
                     let story_id = story.source_id.clone();
                     let permalink = story.permalink.clone();
+                    let article_url = story.url.clone().unwrap_or_else(|| story.permalink.clone());
                     tokio::spawn(async move {
-                        let result = match &source {
+                        match &source {
                             Source::HackerNews(_) => {
                                 let client = HnClient::new();
-                                client.fetch_comments(&story_id).await
+                                match client.fetch_comments(&story_id).await {
+                                    Ok(comments) => { let _ = tx.send(Action::CommentsLoaded(comments)); }
+                                    Err(e) => { let _ = tx.send(Action::CommentsError(e.to_string())); }
+                                }
                             }
                             Source::Reddit(_) => {
                                 let client = RedditClient::new();
@@ -352,15 +380,17 @@ impl App {
                                 let path = permalink
                                     .strip_prefix("https://www.reddit.com")
                                     .unwrap_or(&permalink);
-                                client.fetch_comments(path).await
+                                match client.fetch_comments(path).await {
+                                    Ok(comments) => { let _ = tx.send(Action::CommentsLoaded(comments)); }
+                                    Err(e) => { let _ = tx.send(Action::CommentsError(e.to_string())); }
+                                }
                             }
-                        };
-                        match result {
-                            Ok(comments) => {
-                                let _ = tx.send(Action::CommentsLoaded(comments));
-                            }
-                            Err(e) => {
-                                let _ = tx.send(Action::CommentsError(e.to_string()));
+                            Source::Rss { .. } => {
+                                let client = RssClient::new();
+                                match client.fetch_article(&article_url).await {
+                                    Ok(text) => { let _ = tx.send(Action::ArticleLoaded(text)); }
+                                    Err(e) => { let _ = tx.send(Action::ArticleError(e.to_string())); }
+                                }
                             }
                         }
                     });
@@ -484,6 +514,12 @@ impl App {
                 self.command_bar.cancel();
                 self.story_list.filter = None;
             }
+            Action::SetMinComments(min) => {
+                self.story_list.min_comments = *min;
+                self.story_list.selected = 0;
+                self.story_list.scroll_offset = 0;
+                self.update_status_bar();
+            }
             Action::SwitchSubreddit(name) => {
                 self.source_tabs.add_subreddit(name);
                 let source = self.source_tabs.active_source().clone();
@@ -499,11 +535,15 @@ impl App {
                     let result = match &source {
                         Source::HackerNews(section) => {
                             let client = HnClient::new();
-                            client.fetch_stories(*section).await
+                            client.fetch_stories(*section, 0).await
                         }
                         Source::Reddit(sub) => {
                             let client = RedditClient::new();
                             client.fetch_stories(sub).await
+                        }
+                        Source::Rss { name, feed_url } => {
+                            let client = RssClient::new();
+                            client.fetch_stories(name, feed_url).await
                         }
                     };
                     match result {
@@ -520,7 +560,35 @@ impl App {
                 self.story_list.handle_action(&action);
                 self.update_status_bar();
             }
-            Action::CommentsLoaded(_) | Action::CommentsError(_) => {
+            Action::LoadMoreStories(source, page) => {
+                let tx = self.action_tx.clone();
+                let source = source.clone();
+                let page = *page;
+                tokio::spawn(async move {
+                    // Only HN sections paginate; RSS feeds load fully up front,
+                    // so an empty result here marks them exhausted.
+                    let result = match &source {
+                        Source::HackerNews(section) => {
+                            HnClient::new().fetch_stories(*section, page).await
+                        }
+                        Source::Reddit(_) | Source::Rss { .. } => Ok(Vec::new()),
+                    };
+                    // A failed page is treated as the end rather than retried.
+                    let stories = result.unwrap_or_default();
+                    let _ = tx.send(Action::MoreStoriesLoaded(source, stories));
+                });
+            }
+            Action::MoreStoriesLoaded(source, _) => {
+                // Drop stale pages from a source the user has since left.
+                if source == self.source_tabs.active_source() {
+                    self.story_list.handle_action(&action);
+                } else {
+                    self.story_list.loading_more = false;
+                }
+                self.update_status_bar();
+            }
+            Action::CommentsLoaded(_) | Action::CommentsError(_)
+            | Action::ArticleLoaded(_) | Action::ArticleError(_) => {
                 self.comment_tree.handle_action(&action);
             }
             Action::LoadComments(_) => {
@@ -528,6 +596,26 @@ impl App {
             }
             Action::Tick | Action::None => {}
         }
+    }
+
+    /// Prefetch the next page once the selection nears the end of the loaded
+    /// list, so scrolling feels continuous.
+    fn maybe_load_more(&mut self) {
+        if self.view != View::Stories {
+            return;
+        }
+        let sl = &self.story_list;
+        if sl.loading || sl.loading_more || sl.exhausted || sl.error.is_some() {
+            return;
+        }
+        let count = sl.filtered_stories().len();
+        if count == 0 || sl.selected + STORY_PREFETCH_LOOKAHEAD < count {
+            return;
+        }
+        let source = self.source_tabs.active_source().clone();
+        let page = sl.page;
+        self.story_list.loading_more = true;
+        self.dispatch(Action::LoadMoreStories(source, page));
     }
 
     fn save_reading_progress(&self) {
@@ -541,6 +629,8 @@ impl App {
     fn update_status_bar(&mut self) {
         self.status_bar.source = self.source_tabs.active_source().clone();
         self.status_bar.item_count = self.story_list.filtered_stories().len();
+        self.status_bar.min_comments = self.story_list.min_comments;
+        self.status_bar.loading_more = self.story_list.loading_more;
         self.status_bar.viewing_comments = self.view == View::Comments;
         self.status_bar.view = match self.view {
             View::Stories => crate::components::status_bar::ViewMode::Stories,

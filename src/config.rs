@@ -1,5 +1,8 @@
 use ratatui::style::Color;
 
+// Reddit is disabled — the public/OAuth API stopped working. Kept for when it
+// comes back; see the commented Reddit seeding in app.rs.
+#[allow(dead_code)]
 pub const DEFAULT_SUBREDDITS: &[&str] = &[
     "popular",
     "all",
@@ -10,8 +13,28 @@ pub const DEFAULT_SUBREDDITS: &[&str] = &[
     "askreddit",
 ];
 
+/// RSS feeds shown as sources, as (display name, feed URL).
+pub const DEFAULT_FEEDS: &[(&str, &str)] = &[
+    ("Kotaku", "https://kotaku.com/rss"),
+    ("Anime News", "https://www.animenewsnetwork.com/news/rss.xml"),
+];
+
 pub const STORIES_PER_PAGE: usize = 30;
 pub const HN_CONCURRENT_REQUESTS: usize = 20;
+
+// "Active" section: recent stories with real discussion, fetched via the
+// Algolia search API. Algolia's HN index only filters numerically on
+// created_at_i (not num_comments), so we pull a recency-filtered pool ranked by
+// popularity, then apply the comment floor client-side. A 3-day window keeps
+// the qualifying set fully captured by the pool (Algolia caps retrievable hits
+// at 1000; past ~3 days, popularity ranking pushes older threads beyond it).
+pub const HN_DISCUSSED_WINDOW_SECS: i64 = 259_200; // last 3 days
+pub const HN_ACTIVE_MIN_COMMENTS: i64 = 50;
+pub const HN_ACTIVE_POOL: usize = 500;
+
+// Infinite scroll: prefetch the next page once the selection comes within this
+// many rows of the end of the loaded list.
+pub const STORY_PREFETCH_LOOKAHEAD: usize = 5;
 pub const COMMENT_DEPTH_LIMIT: usize = 10;
 pub const TICK_RATE_MS: u64 = 250;
 

@@ -19,6 +19,12 @@ pub struct StoryList {
     pub loading: bool,
     pub error: Option<String>,
     pub filter: Option<String>,
+    pub min_comments: Option<i64>,
+    /// Number of pages already loaded for the active source (and the index of
+    /// the next page to request). Reset whenever the source reloads.
+    pub page: usize,
+    pub loading_more: bool,
+    pub exhausted: bool,
 }
 
 impl StoryList {
@@ -30,6 +36,10 @@ impl StoryList {
             loading: true,
             error: None,
             filter: None,
+            min_comments: None,
+            page: 0,
+            loading_more: false,
+            exhausted: false,
         }
     }
 
@@ -39,16 +49,18 @@ impl StoryList {
     }
 
     pub fn filtered_stories(&self) -> Vec<&Story> {
-        match &self.filter {
-            Some(query) => {
-                let q = query.to_lowercase();
-                self.stories
-                    .iter()
-                    .filter(|s| s.title.to_lowercase().contains(&q))
-                    .collect()
-            }
-            None => self.stories.iter().collect(),
+        let mut out: Vec<&Story> = self.stories.iter().collect();
+        if let Some(query) = &self.filter {
+            let q = query.to_lowercase();
+            out.retain(|s| s.title.to_lowercase().contains(&q));
         }
+        // The min-comments filter doubles as a sort: when active, surface the
+        // most-discussed stories first regardless of the source's own ordering.
+        if let Some(min) = self.min_comments {
+            out.retain(|s| s.comment_count >= min);
+            out.sort_by(|a, b| b.comment_count.cmp(&a.comment_count));
+        }
+        out
     }
 
     fn visible_height(&self, area: Rect) -> usize {
@@ -91,6 +103,20 @@ impl Component for StoryList {
                 self.scroll_offset = 0;
                 self.loading = false;
                 self.error = None;
+                self.page = 1;
+                self.loading_more = false;
+                self.exhausted = false;
+                None
+            }
+            Action::MoreStoriesLoaded(_, stories) => {
+                self.loading_more = false;
+                // An empty page means we've reached the end of this source.
+                if stories.is_empty() {
+                    self.exhausted = true;
+                } else {
+                    self.stories.extend(stories.iter().cloned());
+                    self.page += 1;
+                }
                 None
             }
             Action::StoriesError(_, err) => {
@@ -104,6 +130,9 @@ impl Component for StoryList {
                 self.stories.clear();
                 self.selected = 0;
                 self.scroll_offset = 0;
+                self.page = 0;
+                self.loading_more = false;
+                self.exhausted = false;
                 None
             }
             Action::ScrollUp(n) => {
@@ -139,7 +168,7 @@ impl Component for StoryList {
         }
 
         if self.filtered_stories().is_empty() {
-            let text = if self.filter.is_some() {
+            let text = if self.filter.is_some() || self.min_comments.is_some() {
                 " No stories match your filter."
             } else {
                 " No stories loaded."
@@ -183,21 +212,27 @@ impl Component for StoryList {
                 Style::default()
             };
 
-            let line1 = Line::from(vec![
-                Span::styled(format!(" {num:>2}. "), bg.fg(COLOR_META)),
-                Span::styled(format!("▲ {:<4}", story.score), bg.fg(COLOR_SCORE)),
-                Span::styled(&story.title, title_style),
-                Span::styled(domain_part, bg.fg(COLOR_URL)),
-            ]);
+            // RSS has no score or comment count, so drop those columns.
+            let is_rss = story.source.is_rss();
 
-            // Line 2: author, time, comments
+            let mut line1_spans = vec![Span::styled(format!(" {num:>2}. "), bg.fg(COLOR_META))];
+            if !is_rss {
+                line1_spans.push(Span::styled(format!("▲ {:<4}", story.score), bg.fg(COLOR_SCORE)));
+            }
+            line1_spans.push(Span::styled(&story.title, title_style));
+            line1_spans.push(Span::styled(domain_part, bg.fg(COLOR_URL)));
+            let line1 = Line::from(line1_spans);
+
+            // Line 2: author, time, (comments for HN/Reddit only)
+            let meta = if is_rss {
+                format!("| {}", story.time_ago())
+            } else {
+                format!("| {} | {} comments", story.time_ago(), story.comment_count)
+            };
             let line2 = Line::from(vec![
                 Span::styled("         ", bg),
                 Span::styled(format!("by {} ", story.author), bg.fg(COLOR_AUTHOR)),
-                Span::styled(
-                    format!("| {} | {} comments", story.time_ago(), story.comment_count),
-                    bg.fg(COLOR_META),
-                ),
+                Span::styled(meta, bg.fg(COLOR_META)),
             ]);
 
             lines.push(line1);

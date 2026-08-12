@@ -27,6 +27,8 @@ pub struct StatusBar {
     pub item_count: usize,
     pub viewing_comments: bool,
     pub view: ViewMode,
+    pub min_comments: Option<i64>,
+    pub loading_more: bool,
 }
 
 impl StatusBar {
@@ -36,6 +38,8 @@ impl StatusBar {
             item_count: 0,
             viewing_comments: false,
             view: ViewMode::Stories,
+            min_comments: None,
+            loading_more: false,
         }
     }
 }
@@ -45,8 +49,13 @@ impl Component for StatusBar {
         let (context, keys) = match &self.view {
             ViewMode::Stories => {
                 let source_label = self.source.label();
+                let filter = match self.min_comments {
+                    Some(min) => format!(" | ≥{min} comments"),
+                    None => String::new(),
+                };
+                let more = if self.loading_more { " | loading…" } else { "" };
                 (
-                    format!("{source_label} | {} items", self.item_count),
+                    format!("{source_label} | {} items{filter}{more}", self.item_count),
                     "j/k:nav  Enter:comments  o:open  Tab:source  /:search  b:build  ?:help  q:quit",
                 )
             }

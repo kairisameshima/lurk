@@ -4,6 +4,7 @@ use serde::Deserialize;
 pub enum Source {
     HackerNews(HnSection),
     Reddit(String),
+    Rss { name: String, feed_url: String },
 }
 
 impl Source {
@@ -11,7 +12,12 @@ impl Source {
         match self {
             Source::HackerNews(section) => format!("HN: {}", section.label()),
             Source::Reddit(sub) => format!("r/{sub}"),
+            Source::Rss { name, .. } => name.clone(),
         }
+    }
+
+    pub fn is_rss(&self) -> bool {
+        matches!(self, Source::Rss { .. })
     }
 }
 
@@ -23,6 +29,9 @@ pub enum HnSection {
     Ask,
     Show,
     Jobs,
+    /// Most-discussed recent stories, sourced from the Algolia search API
+    /// rather than a Firebase ranking endpoint.
+    Active,
 }
 
 impl HnSection {
@@ -34,9 +43,12 @@ impl HnSection {
             HnSection::Ask => "Ask",
             HnSection::Show => "Show",
             HnSection::Jobs => "Jobs",
+            HnSection::Active => "Active",
         }
     }
 
+    /// Firebase ranking endpoint for this section. `Active` has no Firebase
+    /// equivalent — it is served by the Algolia search API instead.
     pub fn endpoint(&self) -> &str {
         match self {
             HnSection::Top => "topstories",
@@ -45,6 +57,7 @@ impl HnSection {
             HnSection::Ask => "askstories",
             HnSection::Show => "showstories",
             HnSection::Jobs => "jobstories",
+            HnSection::Active => "topstories",
         }
     }
 }
@@ -248,6 +261,53 @@ fn strip_html(s: &str) -> String {
         }
     }
     result.trim().to_string()
+}
+
+// Algolia HN search API deserialization types (used by the Active section)
+
+#[derive(Debug, Deserialize)]
+pub struct AlgoliaResponse {
+    pub hits: Vec<AlgoliaHit>,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+pub struct AlgoliaHit {
+    #[serde(rename = "objectID")]
+    pub object_id: String,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    #[serde(default)]
+    pub points: Option<i64>,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub num_comments: Option<i64>,
+    #[serde(default)]
+    pub created_at_i: i64,
+    pub story_text: Option<String>,
+}
+
+impl AlgoliaHit {
+    pub fn to_story(self, section: HnSection) -> Story {
+        let body_text = self
+            .story_text
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|s| strip_html(&html_escape::decode_html_entities(s).to_string()));
+        Story {
+            title: self.title.unwrap_or_default(),
+            url: self.url.filter(|u| !u.is_empty()),
+            score: self.points.unwrap_or(0),
+            author: self.author,
+            comment_count: self.num_comments.unwrap_or(0),
+            created_at: self.created_at_i,
+            permalink: format!("https://news.ycombinator.com/item?id={}", self.object_id),
+            source: Source::HackerNews(section),
+            source_id: self.object_id,
+            body_text,
+        }
+    }
 }
 
 // Reddit API deserialization types

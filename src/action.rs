@@ -25,6 +25,7 @@ pub enum Action {
     SubmitInput(String),
     CancelInput,
     SwitchSubreddit(String),
+    SetMinComments(Option<i64>),
 
     // Book/PDF actions
     OpenLibrary,
@@ -39,9 +40,15 @@ pub enum Action {
     LoadStories(Source),
     StoriesLoaded(Source, Vec<Story>),
     StoriesError(Source, String),
+    LoadMoreStories(Source, usize), // (source, zero-based page index)
+    MoreStoriesLoaded(Source, Vec<Story>),
     LoadComments(Story),
     CommentsLoaded(Vec<Comment>),
     CommentsError(String),
+
+    // RSS article body (fetched lazily when an RSS story is opened)
+    ArticleLoaded(String),
+    ArticleError(String),
 
     Tick,
     None,
